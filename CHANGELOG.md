@@ -5,6 +5,15 @@ All notable changes to streetview-dl will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **User-contributed panoramas**: URLs for non-Google panoramas now download; their IDs are converted to the form the Tiles API expects (#6, thanks @dmbaty; resolves #4)
+
+### Fixed
+- Panorama IDs are extracted from URLs that have no embedded Street View thumbnail, including official ones
+- Panoramas smaller than 13312 pixels wide no longer download blank or wrongly cropped: the zoom level is worked out from the image size and capped at what the panorama has, on every download path including `--historical-download`
+
 ## [0.7.0] - 2026-04-02
 
 ### Added

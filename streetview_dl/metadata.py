@@ -1,9 +1,11 @@
 """Street View metadata extraction and handling."""
 
+import base64
+import math
 import re
 import urllib.parse as urlparse
 from typing import Any, Dict, Optional, Tuple
-import base64
+
 from pydantic import BaseModel, Field
 
 
@@ -62,6 +64,18 @@ class StreetViewMetadata(BaseModel):
 
     # Additional metadata
     links: Optional[Any] = Field(None, description="Links to nearby panoramas")
+
+    @property
+    def max_zoom(self) -> int:
+        """Highest tile zoom level this panorama has.
+
+        Each zoom level doubles the width, and the top level is the first whose tiles
+        cover the full image: 5 for current Google panoramas (16384 or 13312 wide), 4 for
+        8192-wide user-contributed ones, lower for smaller images.
+        """
+        if self.image_width <= self.tile_width:
+            return 0
+        return math.ceil(math.log2(self.image_width / self.tile_width))
 
     @classmethod
     def from_api_response(cls, data: Dict[str, Any]) -> "StreetViewMetadata":
@@ -210,15 +224,27 @@ def validate_maps_url(url: str) -> bool:
     ]
     return any(indicator in url for indicator in street_view_indicators)
 
+
+# Prefixes of user-contributed panorama IDs as they appear in Maps URLs. The Tiles API
+# only accepts these wrapped (see convert_panoid). Reverse-engineered; may be incomplete.
+USER_PANO_PREFIXES = ("CIHM", "AF1Q", "CIAB")
+
+
 def check_panoid(data: str) -> str:
-    """Check if pano ID needs to be converted to base64, as is required for many/all non-Google panos"""
-    # Needs to be converted if the ID starts with these prefixes (no definitive list, may need to expand in the future)
-    if data.startswith(("CIHM", "AF1Q", "CIAB")): 
-        print("Converting pano ID to base64 format")
+    """Return the pano ID in the form the API expects, converting user-contributed IDs."""
+    if data.startswith(USER_PANO_PREFIXES):
         return convert_panoid(data)
-    return data  # Do not modify if no conversion is required
+    return data
+
 
 def convert_panoid(data: str) -> str:
-    """Convert pano ID to base64 format"""
-    payload = f"\x08\n\x12{chr(len(data))}{data}".encode("utf-8")  # Preamble includes length of pano ID to follow
-    return base64.b64encode(payload).decode("utf-8").replace("=", ".")
+    """Wrap a user-contributed pano ID the way the API expects.
+
+    The wrapper is a small protobuf message (field 1 = 10, field 2 = the ID as a
+    length-prefixed string), base64-encoded with "." in place of "=" padding.
+    """
+    raw = data.encode("utf-8")
+    if len(raw) > 127:
+        raise ValueError(f"Pano ID too long to convert ({len(raw)} bytes)")
+    payload = b"\x08\n\x12" + bytes([len(raw)]) + raw
+    return base64.b64encode(payload).decode("ascii").replace("=", ".")

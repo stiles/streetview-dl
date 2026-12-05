@@ -294,14 +294,22 @@ class StreetViewDownloader:
         zoom_map = {"low": 3, "medium": 4, "high": 5}
         z = zoom_map.get(quality, 5)
 
+        # Smaller panoramas (user-contributed, older imagery) stop below zoom 5; asking
+        # for a level that does not exist returns no tiles and a blank image.
+        max_zoom = metadata.max_zoom
+        if z > max_zoom:
+            if console:
+                console.print(
+                    f"[dim]This panorama tops out at {metadata.image_width}×"
+                    f"{metadata.image_height}; downloading at its full resolution "
+                    f"instead of {quality} quality[/dim]"
+                )
+            z = max_zoom
+
         session = self.create_session()
 
         # Calculate tile grid dimensions
-        if metadata.image_width <= 8192:
-            scale_factor = 2 ** (4 - z)  # Scale down from max resolution, level 4 is max for smaller panos
-        else:
-            scale_factor = 2 ** (5 - z)  # Scale down from max resolution
-
+        scale_factor = 2 ** (max_zoom - z)  # Scale down from max resolution
         scaled_width = metadata.image_width // scale_factor
         scaled_height = metadata.image_height // scale_factor
 

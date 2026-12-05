@@ -1,6 +1,8 @@
 import pytest
 
 from streetview_dl.metadata import (
+    check_panoid,
+    convert_panoid,
     extract_from_maps_url,
     validate_maps_url,
     StreetViewMetadata,
@@ -138,3 +140,47 @@ def test_enhanced_metadata_fields():
     assert d["address_components"] is not None
     assert len(d["address_components"]) == 1
     assert d["address_components"][0]["longName"] == "United States"
+
+
+def _meta(width, height):
+    return StreetViewMetadata(
+        pano_id="X", image_width=width, image_height=height, tile_width=512, tile_height=512
+    )
+
+
+def test_user_contributed_pano_id_is_wrapped_for_the_api():
+    # From issue #4: a user-contributed panorama, whose data blob uses !3m6 and has a
+    # googleusercontent thumbnail rather than a streetviewpixels one.
+    url = (
+        "https://www.google.com/maps/@43.76827,-91.1916167,3a,75y,10.03h,81.79t/data="
+        "!3m8!1e1!3m6!1sCIHM0ogKEICAgIDqzfrm5gE!2e10!3e11"
+        "!6shttps:%2F%2Flh3.googleusercontent.com%2Fgpms-cs-s%2FAPRy%3Dw900-h600!7i8192!8i4096"
+    )
+    pano_id, yaw, pitch, fov, *_ = extract_from_maps_url(url)
+    assert pano_id == "CAoSF0NJSE0wb2dLRUlDQWdJRHF6ZnJtNWdF"
+    assert (yaw, pitch, fov) == (10.03, 81.79, 75.0)
+
+
+def test_official_pano_id_without_thumbnail_is_left_alone():
+    url = (
+        "https://www.google.com/maps/place/X/@34.2084337,-118.55223,3a,75y,1.07h,79.39t/data="
+        "!3m8!1e1!3m6!1s7Dpn21NUjyv7RcROh2qzng!2e0!5s20220901T000000!7i16384!8i8192"
+    )
+    assert extract_from_maps_url(url)[0] == "7Dpn21NUjyv7RcROh2qzng"
+    assert check_panoid("7Dpn21NUjyv7RcROh2qzng") == "7Dpn21NUjyv7RcROh2qzng"
+
+
+def test_convert_panoid_padding_and_length_limit():
+    assert convert_panoid("CIABIhCLdF92mvdrrFgP1kuiXhkS") == (
+        "CAoSHENJQUJJaENMZEY5Mm12ZHJyRmdQMWt1aVhoa1M."
+    )
+    with pytest.raises(ValueError):
+        convert_panoid("x" * 128)
+
+
+@pytest.mark.parametrize(
+    ("width", "expected"),
+    [(16384, 5), (13312, 5), (8192, 4), (6912, 4), (4096, 3), (3328, 3), (512, 0), (300, 0)],
+)
+def test_max_zoom_follows_image_width(width, expected):
+    assert _meta(width, width // 2).max_zoom == expected
