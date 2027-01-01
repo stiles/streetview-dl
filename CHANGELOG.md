@@ -7,17 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2027-01-01
+
 ### Added
 - **User-contributed panoramas**: URLs for non-Google panoramas now download; their IDs are converted to the form the Tiles API expects (#6, thanks @dmbaty; resolves #4)
+- **Google Earth links**: Street View URLs from Google Earth on the web can be used as input (#7, thanks @mislanding88)
 
 ### Changed
 - `--fov` and `--clip` output differs from earlier versions, which cropped in the wrong direction (see Fixed)
 - `--batch` and `--historical-download` exit with status 1 if any download fails
 - `query` and `--historical` stop with an error on a rejected key, quota or network failure instead of reporting that nothing was found
 - The saved API key file is readable only by its owner
+- API errors include Google's explanation, with a hint about API key setup when access is denied (#7)
 
 ### Fixed
 - `--fov` and `--clip` now center on the direction in the URL. They had treated the left edge of the panorama as north, but panoramas are centered on the camera's heading
+- A failed tile now stops the download and cancels the tiles still queued. Missing tiles used to leave black areas in an image reported as successful (#7, #8)
 - API keys and session tokens no longer appear in command-line error output
 - `--historical-download --max-width` no longer fails on every image
 - Panorama IDs are extracted from URLs that have no embedded Street View thumbnail, including official ones
