@@ -392,13 +392,18 @@ class StreetViewDownloader:
             max_workers=max(1, concurrency)
         ) as executor:
             future_map = {executor.submit(fetch_coord, c): c for c in coords}
-            for fut in futures.as_completed(future_map):
-                x, y, tile = fut.result()
-                canvas.paste(
-                    tile,
-                    (x * metadata.tile_width, y * metadata.tile_height),
-                )
-                completed_tiles += 1
+            try:
+                for fut in futures.as_completed(future_map):
+                    x, y, tile = fut.result()
+                    canvas.paste(
+                        tile,
+                        (x * metadata.tile_width, y * metadata.tile_height),
+                    )
+                    completed_tiles += 1
+            except BaseException:
+                # Also covers Ctrl-C: don't request (and pay for) tiles we won't use
+                executor.shutdown(wait=False, cancel_futures=True)
+                raise
 
         if console:
             console.print(
