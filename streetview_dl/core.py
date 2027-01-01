@@ -17,6 +17,11 @@ from .auth import get_api_key
 from .metadata import StreetViewMetadata
 
 
+def is_not_found(error: requests.HTTPError) -> bool:
+    """True if the API answered that there is no such panorama (404)."""
+    return error.response is not None and error.response.status_code == 404
+
+
 class StreetViewDownloader:
     """Main class for downloading Street View panoramas."""
 
@@ -213,9 +218,11 @@ class StreetViewDownloader:
                         
                         if console and search_radius == initial_radii[0]:
                             console.print(f"  Found current panorama: {metadata.pano_id} ({metadata.date})")
-            except Exception as e:
+            except requests.HTTPError as e:
+                if not is_not_found(e):
+                    raise
                 if console and search_radius == initial_radii[0]:
-                    console.print(f"[yellow]Warning: Could not get initial metadata: {e}[/yellow]")
+                    console.print(f"[yellow]No panorama within {search_radius}m[/yellow]")
         
         # Breadth-first search with priority for older dates
         while to_check and len(checked_panos) < max_panoramas:
@@ -262,9 +269,10 @@ class StreetViewDownloader:
                             
                             to_check.append((linked_pano_id, depth + 1, next_priority))
                             
-            except Exception as e:
-                # Skip failed panoramas silently (common for invalid links)
-                continue
+            except requests.HTTPError as e:
+                # Links can point to panoramas that no longer exist
+                if not is_not_found(e):
+                    raise
         
         if console:
             console.print(f"[dim]Checked {len(checked_panos)} panoramas at {max_depth} levels deep[/dim]")

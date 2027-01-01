@@ -203,16 +203,19 @@ def crop_horizontal_section(
     image: Image.Image, 
     center_yaw: float, 
     fov_degrees: int, 
-    clip_direction: str = "none"
+    clip_direction: str = "none",
+    *,
+    pano_heading: float,
 ) -> Image.Image:
     """
     Crop an equirectangular panorama horizontally with unified coordinate system.
     
     Args:
         image: Full equirectangular panorama image
-        center_yaw: Yaw angle in degrees (0-360) for the center of the view
+        center_yaw: Compass direction in degrees for the center of the view
         fov_degrees: Field of view in degrees (60-360)
         clip_direction: "none", "left", or "right" - clips to half relative to center_yaw
+        pano_heading: Compass direction at the center of the panorama (API "heading")
         
     Returns:
         Cropped image showing the specified section
@@ -237,8 +240,8 @@ def crop_horizontal_section(
         return image
         
     # Calculate the horizontal crop boundaries using consistent coordinate system
-    # In equirectangular: yaw maps linearly to x-coordinate
-    center_x = (center_yaw / 360.0) * width
+    # Street View panoramas are centered on the camera's heading, not on north
+    center_x = ((center_yaw - pano_heading + 180) % 360) / 360.0 * width
     
     # Calculate half the field of view in pixels
     half_fov_pixels = (effective_fov / 360.0) * width / 2

@@ -1,7 +1,52 @@
-from click.testing import CliRunner
 from unittest.mock import Mock, patch
 
-from streetview_dl.cli import main, query_command, cli_dispatcher
+import pytest
+import requests
+from click.testing import CliRunner
+from PIL import Image
+
+from streetview_dl.cli import main, query_command
+from streetview_dl.core import StreetViewDownloader
+from streetview_dl.metadata import StreetViewMetadata
+
+KEY = "AIza" + "x" * 35
+URL = "https://www.google.com/maps/@34.0,-118.0,3a,75y,90h,90t/data=!3m7!1e1!3m5!1sPANO!2e0"
+
+
+def _http_error(status):
+    response = requests.Response()
+    response.status_code = status
+    response.url = f"https://tile.googleapis.com/v1/x?session=SECRET&key={KEY}"
+    try:
+        response.raise_for_status()
+    except requests.HTTPError as error:
+        return error
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+    """Stub the network, run in a temp directory, and allow overriding metadata."""
+    monkeypatch.chdir(tmp_path)
+    fields = {"heading": 180.0}
+
+    def get_metadata(self, pano_id=None, **kwargs):
+        return StreetViewMetadata(
+            pano_id=pano_id or "PANO", image_width=2048, image_height=1024,
+            tile_width=512, tile_height=512, lat=34.0, lng=-118.0, date="2020-01", **{k: v for k, v in fields.items() if k != "tiles"},
+        )
+
+    def fetch_tile(self, session, pano_id, z, x, y):
+        fields["tiles"] = fields.get("tiles", 0) + 1
+        return Image.new("RGB", (512, 512), (x * 60, 0, 0))
+
+    monkeypatch.setattr(StreetViewDownloader, "create_session", lambda self: "s")
+    monkeypatch.setattr(StreetViewDownloader, "get_metadata", get_metadata)
+    monkeypatch.setattr(StreetViewDownloader, "fetch_tile", fetch_tile)
+    return fields
+
+
+def _run(*args, command=main):
+    return CliRunner().invoke(command, ["--api-key", KEY, *args])
 
 
 def test_cli_help():
@@ -146,7 +191,7 @@ def test_query_command_no_results(mock_downloader_class, mock_validate, mock_get
     
     # Setup mock downloader that raises exception (no panoramas found)
     mock_downloader = Mock()
-    mock_downloader.get_metadata.side_effect = Exception("No panorama found")
+    mock_downloader.get_metadata.side_effect = _http_error(404)
     mock_downloader_class.return_value = mock_downloader
     
     # Run command
@@ -157,4 +202,66 @@ def test_query_command_no_results(mock_downloader_class, mock_validate, mock_get
     ])
     
     assert result.exit_code == 1
-    assert "No panoramas found" in result.output or "Query failed" in result.output
+    assert "No panoramas found" in result.output
+
+
+def test_fov_crop_uses_the_panorama_heading(api, tmp_path):
+    # Facing 180, the view toward 90 is a quarter of the way across: tiles 0 and 1.
+    result = _run(URL, "--fov", "90", "--format", "png", "-o", "a.png")
+    assert result.exit_code == 0, result.output
+    image = Image.open(tmp_path / "a.png")
+    assert image.width == 512
+    assert [image.getpixel((x, 0))[0] for x in (0, 511)] == [0, 60]
+
+
+def test_crop_without_a_heading_fails_before_downloading(api):
+    api["heading"] = None
+    result = _run(URL, "--fov", "90")
+    assert result.exit_code == 1
+    assert "no heading" in result.output
+    assert "tiles" not in api
+
+
+def test_historical_download_honours_max_width(api, tmp_path):
+    result = _run(URL, "--historical-download", "--max-width", "500")
+    assert result.exit_code == 0, result.output
+    assert Image.open(tmp_path / "streetview_PANO_2020-01.jpg").width == 500
+
+
+@pytest.mark.parametrize("error", [
+    _http_error(403),
+    requests.ConnectionError(f"Max retries exceeded with url: /v1/x?key={KEY} (Caused by x)"),
+])
+@pytest.mark.parametrize("mode", ["single", "batch", "historical", "query", "query-json"])
+def test_api_failures_exit_nonzero_without_exposing_the_key(api, tmp_path, monkeypatch, mode, error):
+    (tmp_path / "urls.txt").write_text(URL)
+    target = "download_panorama" if mode == "historical" else "get_metadata"
+    monkeypatch.setattr(StreetViewDownloader, target, Mock(side_effect=error))
+    args = {
+        "single": [URL, "--verbose"],
+        "batch": ["--batch", "urls.txt", "--verbose"],
+        "historical": [URL, "--historical-download"],
+        "query": ["--lat", "34", "--lng", "-118", "--verbose"],
+        "query-json": ["--lat", "34", "--lng", "-118", "--json"],
+    }[mode]
+    result = _run(*args, command=query_command if mode.startswith("query") else main)
+    output = "".join(result.output.split())
+    assert result.exit_code == 1
+    assert "REDACTED" in output
+    assert KEY not in output and "SECRET" not in output
+    assert "Nopanoramasfound" not in output
+
+
+def test_query_skips_links_to_missing_panoramas(api, monkeypatch):
+    found = StreetViewDownloader.get_metadata
+
+    def get_metadata(self, pano_id=None, **kwargs):
+        if pano_id == "GONE":
+            raise _http_error(404)
+        return found(self, pano_id, **kwargs)
+
+    api["links"] = [{"panoId": "GONE"}, {"panoId": "OTHER"}]
+    monkeypatch.setattr(StreetViewDownloader, "get_metadata", get_metadata)
+    result = _run("--lat", "34", "--lng", "-118", "--json", command=query_command)
+    assert result.exit_code == 0, result.output
+    assert "OTHER" in result.output and "GONE" not in result.output

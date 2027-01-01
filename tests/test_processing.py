@@ -1,3 +1,4 @@
+import pytest
 from PIL import Image
 from streetview_dl.processing import ImageProcessor
 from streetview_dl.utils import crop_fov, crop_horizontal_section
@@ -78,14 +79,14 @@ def test_crop_fov_centers_correctly():
 def test_crop_horizontal_section_fov_only():
     """Test horizontal section cropping with FOV only."""
     img = _make_equirectangular_test_image(360, 180)
-    result = crop_horizontal_section(img, 0, 180, "none")
+    result = crop_horizontal_section(img, 0, 180, "none", pano_heading=180)
     assert result.size == (180, 180)
 
 
 def test_crop_horizontal_section_clip_right():
     """Test horizontal section cropping with right clip."""
     img = _make_equirectangular_test_image(360, 180)
-    result = crop_horizontal_section(img, 90, 360, "right")
+    result = crop_horizontal_section(img, 90, 360, "right", pano_heading=180)
     # Should return 180° centered on yaw 90
     assert result.size == (180, 180)
 
@@ -93,7 +94,7 @@ def test_crop_horizontal_section_clip_right():
 def test_crop_horizontal_section_clip_left():
     """Test horizontal section cropping with left clip."""
     img = _make_equirectangular_test_image(360, 180)
-    result = crop_horizontal_section(img, 90, 360, "left")
+    result = crop_horizontal_section(img, 90, 360, "left", pano_heading=180)
     # Should return 180° centered on yaw 270 (90 + 180)
     assert result.size == (180, 180)
 
@@ -102,7 +103,7 @@ def test_crop_horizontal_section_fov_with_clip():
     """Test horizontal section cropping combining FOV and clip."""
     img = _make_equirectangular_test_image(360, 180)
     # FOV 220° with right clip should still return 180°
-    result = crop_horizontal_section(img, 90, 220, "right")
+    result = crop_horizontal_section(img, 90, 220, "right", pano_heading=180)
     assert result.size == (180, 180)
 
 
@@ -116,3 +117,20 @@ def test_crop_fov_wraparound():
     # Test wraparound at yaw 10° with 60° FOV (should wrap from 340° to 40°)
     result = crop_fov(img, 10, 60)
     assert result.size == (60, 180)
+
+
+@pytest.mark.parametrize("heading", [0, 90, 180, 277.56])
+@pytest.mark.parametrize("yaw", [0, 12, 100, 200, 359])
+@pytest.mark.parametrize(("clip", "facing"), [("none", 0), ("right", 0), ("left", 180)])
+def test_crop_is_centered_on_the_requested_compass_direction(heading, yaw, clip, facing):
+    """A panorama's middle column faces its heading; the crop's middle must face yaw."""
+    img = Image.new("RGB", (720, 1))
+    for x in range(720):
+        direction = int((x / 2 - 180 + heading) % 360)
+        img.putpixel((x, 0), (direction // 2, direction % 2, 0))
+
+    out = crop_horizontal_section(img, yaw, 90, clip, pano_heading=heading)
+
+    half, odd, _ = out.getpixel((out.width // 2, 0))
+    error = (half * 2 + odd - (yaw + facing) + 180) % 360 - 180
+    assert abs(error) <= 1.5
