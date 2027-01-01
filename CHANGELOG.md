@@ -71,7 +71,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `examples/grid_coverage.py` - Grid-based area sampling
 - `examples/query_example.py` - Simple query → download workflow
 
-## [0.6.1] - 2025-02-08
+## [0.6.1] - 2026-02-08
 
 ### Fixed
 - **FOV cropping not applying**: Fix `--fov` cropping by extracting heading/pitch from Maps URL path tokens (`...h`/`...t`) so horizontal crop applies when `h` is present
