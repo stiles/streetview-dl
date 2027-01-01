@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2027-01-01
+
 ### Added
 - **Download by coordinates**: `--lat` and `--lng` download the panorama nearest to a point, within `--radius` meters. `--fov` and `--clip` center on the camera's heading (#5, thanks @idbnstra)
 
