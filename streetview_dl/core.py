@@ -5,6 +5,7 @@ import concurrent.futures as futures
 import math
 from collections import deque
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -51,6 +52,46 @@ class StreetViewDownloader:
         session.mount("https://", adapter)
         return session
 
+    def _raise_for_api_error(self, response: requests.Response) -> None:
+        """Report Google's error details without exposing the API key in URLs."""
+        try:
+            response.raise_for_status()
+        except requests.HTTPError:
+            error = {}
+            try:
+                payload = response.json()
+                if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
+                    error = payload["error"]
+            except ValueError:
+                pass
+
+            parts = [f"Google Map Tiles API error (HTTP {response.status_code})"]
+            endpoint = urlsplit(response.url or "").path
+            if endpoint:
+                parts.append(endpoint)
+            if isinstance(error.get("status"), str):
+                parts.append(error["status"])
+            if isinstance(error.get("message"), str):
+                parts.append(error["message"])
+            for field in ("details", "errors"):
+                details = error.get(field, [])
+                if isinstance(details, list):
+                    for detail in details:
+                        if not isinstance(detail, dict):
+                            continue
+                        for name in ("reason", "message", "location"):
+                            value = detail.get(name)
+                            if isinstance(value, str) and value not in parts:
+                                parts.append(value)
+            if response.status_code == 403:
+                parts.append(
+                    "Check that Map Tiles API is enabled in the API key's project, "
+                    "billing is active, and the key's API and application restrictions "
+                    "allow requests from this CLI."
+                )
+            message = ": ".join(parts).replace(self.api_key, "[REDACTED]")
+            raise requests.HTTPError(message, response=response) from None
+
     def create_session(self) -> str:
         """Create a session for the Map Tiles API."""
         if self._session_cache:
@@ -66,7 +107,7 @@ class StreetViewDownloader:
             },
             timeout=self.timeout,
         )
-        response.raise_for_status()
+        self._raise_for_api_error(response)
         self._session_cache = response.json()["session"]
         return self._session_cache
 
@@ -95,7 +136,7 @@ class StreetViewDownloader:
             params=params,
             timeout=self.timeout,
         )
-        response.raise_for_status()
+        self._raise_for_api_error(response)
         return StreetViewMetadata.from_api_response(response.json())
 
     def discover_historical_dates(
@@ -279,7 +320,7 @@ class StreetViewDownloader:
         url = f"https://tile.googleapis.com/v1/streetview/tiles/{z}/{x}/{y}"
 
         response = self._http.get(url, params=params, timeout=self.timeout)
-        response.raise_for_status()
+        self._raise_for_api_error(response)
         return Image.open(io.BytesIO(response.content)).convert("RGB")
 
     def download_panorama(
@@ -343,11 +384,8 @@ class StreetViewDownloader:
         # Define worker that only fetches and returns
         def fetch_coord(coord: tuple[int, int]):
             x, y = coord
-            try:
-                tile = self.fetch_tile(session, metadata.pano_id, z, x, y)
-                return x, y, tile
-            except requests.exceptions.RequestException:
-                return x, y, None
+            tile = self.fetch_tile(session, metadata.pano_id, z, x, y)
+            return x, y, tile
 
         # Download tiles in parallel; paste on main thread to avoid PIL concurrency issues
         with futures.ThreadPoolExecutor(
@@ -356,11 +394,10 @@ class StreetViewDownloader:
             future_map = {executor.submit(fetch_coord, c): c for c in coords}
             for fut in futures.as_completed(future_map):
                 x, y, tile = fut.result()
-                if tile is not None:
-                    canvas.paste(
-                        tile,
-                        (x * metadata.tile_width, y * metadata.tile_height),
-                    )
+                canvas.paste(
+                    tile,
+                    (x * metadata.tile_width, y * metadata.tile_height),
+                )
                 completed_tiles += 1
 
         if console:

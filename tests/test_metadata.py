@@ -1,5 +1,9 @@
-import pytest
+from unittest.mock import patch
 
+import pytest
+from click.testing import CliRunner
+
+from streetview_dl.cli import main
 from streetview_dl.metadata import (
     check_panoid,
     convert_panoid,
@@ -7,6 +11,67 @@ from streetview_dl.metadata import (
     validate_maps_url,
     StreetViewMetadata,
 )
+
+
+EARTH_URL = (
+    "https://earth.google.com/web/@38.58513623,68.7868674,846.01448556a,"
+    "0d,90y,307.64599261h,85.13773982t,0r/data="
+    "CgRCAggBIhoKFkNJSE0wb2dLRUlDQWdJRDQxdWI3S0EQBTIpCicKJQoh"
+    "MWNfVG5OTklZdno4c0IzZThQTm5ON3R5XzVRX29qTXpUIAE6AwoBMEICCABKBwiVseMaEAE"
+    "?utm_source=earthpro&utm_medium=product&utm_campaign=oct26"
+    "&utm_content=launch_earth&authuser=0"
+)
+
+
+def test_extract_from_earth_url():
+    assert validate_maps_url(EARTH_URL) is True
+    pano_id, yaw, pitch, fov, mode_token, url_date = extract_from_maps_url(EARTH_URL)
+    assert pano_id == convert_panoid("CIHM0ogKEICAgID41ub7KA")
+    assert yaw == pytest.approx(307.64599261)
+    assert pitch == pytest.approx(85.13773982)
+    assert fov == 90.0
+    assert mode_token == "0d"
+    assert url_date is None
+
+
+@pytest.mark.parametrize("data", ["", "%%%", "A", "CgRCAggB", "IhoKFkNJ", "IoA="])
+def test_invalid_earth_data(data):
+    url = f"https://earth.google.com/web/@1,2,100a,0d,90y/data={data}"
+    assert validate_maps_url(url) is False
+    assert extract_from_maps_url(url)[0] is None
+
+
+def test_earth_url_without_street_view():
+    assert validate_maps_url("https://earth.google.com/web/@1,2,100a") is False
+    assert validate_maps_url(EARTH_URL.replace("earth.google.com", "example.com")) is False
+    assert validate_maps_url(EARTH_URL.replace("earth.google.com", "earth.google.com.example.com")) is False
+
+
+def test_earth_url_metadata_cli(tmp_path):
+    pano_id = convert_panoid("CIHM0ogKEICAgID41ub7KA")
+    metadata = StreetViewMetadata(
+        pano_id=pano_id,
+        image_width=12000,
+        image_height=6000,
+        tile_width=512,
+        tile_height=512,
+    )
+    output = tmp_path / "metadata.json"
+    with patch("streetview_dl.cli.get_api_key", return_value="test_key"), patch(
+        "streetview_dl.cli.validate_api_key", return_value=True
+    ), patch("streetview_dl.cli.StreetViewDownloader") as downloader_class:
+        downloader = downloader_class.return_value
+        downloader.get_metadata.return_value = metadata
+        result = CliRunner().invoke(
+            main, [EARTH_URL, "--metadata-only", "--output", str(output)]
+        )
+
+    assert result.exit_code == 0, result.output
+    downloader.get_metadata.assert_called_once_with(pano_id=pano_id)
+    downloader.download_panorama.assert_not_called()
+    assert output.exists()
+    assert metadata.url_yaw == pytest.approx(307.64599261)
+    assert metadata.url_mode_token == "0d"
 
 
 def test_validate_maps_url_true():
