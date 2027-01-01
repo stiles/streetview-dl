@@ -265,3 +265,58 @@ def test_query_skips_links_to_missing_panoramas(api, monkeypatch):
     result = _run("--lat", "34", "--lng", "-118", "--json", command=query_command)
     assert result.exit_code == 0, result.output
     assert "OTHER" in result.output and "GONE" not in result.output
+
+
+def test_download_by_coordinates_crops_around_the_camera_heading(api, tmp_path, monkeypatch):
+    found = StreetViewDownloader.get_metadata
+    calls = []
+
+    def get_metadata(self, pano_id=None, **kwargs):
+        calls.append((pano_id, kwargs))
+        return found(self, pano_id, **kwargs)
+
+    monkeypatch.setattr(StreetViewDownloader, "get_metadata", get_metadata)
+    result = _run(
+        "--lat", "34.05", "--lng", "-118.25", "--radius", "80",
+        "--fov", "90", "--format", "png",
+    )
+    assert result.exit_code == 0, result.output
+    assert calls == [(None, {"lat": 34.05, "lng": -118.25, "radius": 80})]
+    assert "Nearest panorama: PANO (2020-01)" in result.output
+    # The middle quarter of the panorama: half of tile 1, then half of tile 2.
+    image = Image.open(tmp_path / "streetview_PANO_90deg.png")
+    assert image.width == 512
+    assert [image.getpixel((x, 0))[0] for x in (0, 511)] == [60, 120]
+
+
+def test_download_by_coordinates_reports_when_nothing_is_nearby(api, monkeypatch):
+    monkeypatch.setattr(
+        StreetViewDownloader, "get_metadata", Mock(side_effect=_http_error(404))
+    )
+    result = _run("--lat", "0", "--lng", "0")
+    assert result.exit_code == 1
+    assert "No panorama within 50m of (0.0, 0.0)" in result.output
+    assert "tiles" not in api
+
+
+def test_download_by_coordinates_needs_a_heading_to_crop(api):
+    api["heading"] = None
+    result = _run("--lat", "34", "--lng", "-118", "--clip", "right")
+    assert result.exit_code == 1
+    assert "no heading" in result.output
+    assert "tiles" not in api
+
+
+@pytest.mark.parametrize("args", [
+    ["--lat", "34"],
+    ["--lng", "-118"],
+    ["--lat", "34", "--lng", "-118", URL],
+    ["--lat", "34", "--lng", "-118", "--batch", "urls.txt"],
+    ["--lat", "91", "--lng", "0"],
+    ["--lat", "0", "--lng", "181"],
+])
+def test_coordinate_options_reject_bad_combinations(api, args):
+    result = _run(*args)
+    assert result.exit_code == 2
+    assert "tiles" not in api
+
