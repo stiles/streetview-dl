@@ -31,7 +31,10 @@ def save_config(config: dict) -> None:
     """Save configuration to file."""
     config_path = get_config_path()
     try:
-        with open(config_path, "w") as f:
+        # Owner-only: this file holds the API key. chmod covers files that already exist.
+        fd = os.open(config_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            config_path.chmod(0o600)
             json.dump(config, f, indent=2)
     except IOError as e:
         click.echo(f"Warning: Could not save config: {e}", err=True)
@@ -89,7 +92,7 @@ def configure_api_key() -> None:
     current_key = config.get("api_key")
 
     if current_key:
-        click.echo(f"Current API key: {current_key[:8]}...{current_key[-4:]}")
+        click.echo(f"Current API key: ...{current_key[-4:]}")
         if not click.confirm("Replace with a new key?"):
             return
 

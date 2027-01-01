@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "streetview-dl"
-version = "0.7.0"
+dynamic = ["version"]
 description = "Discover and download high-resolution Google Street View panoramas by URL or coordinates. Query areas, build grids, crop and filter images with parallel batch downloads."
 readme = "README.md"
 license = {text = "MIT"}
 authors = [
-    {name = "Your Name", email = "mattstiles@gmail.com"}
+    {name = "Matt Stiles", email = "mattstiles@gmail.com"}
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -34,7 +34,8 @@ requires-python = ">=3.10"
 dependencies = [
     "click>=8.0.0",
     "requests>=2.25.0",
-    "Pillow>=9.0.0",
+    "urllib3>=1.26.0",
+    "Pillow>=9.1.0",
     "rich>=12.0.0",
     "pydantic>=2.0.0",
 ]
@@ -51,14 +52,17 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/yourusername/streetview-dl"
-Repository = "https://github.com/yourusername/streetview-dl"
-Documentation = "https://github.com/yourusername/streetview-dl#readme"
-Changelog = "https://github.com/yourusername/streetview-dl/blob/main/CHANGELOG.md"
-"Bug Tracker" = "https://github.com/yourusername/streetview-dl/issues"
+Homepage = "https://github.com/stiles/streetview-dl"
+Repository = "https://github.com/stiles/streetview-dl"
+Documentation = "https://github.com/stiles/streetview-dl#readme"
+Changelog = "https://github.com/stiles/streetview-dl/blob/main/CHANGELOG.md"
+"Bug Tracker" = "https://github.com/stiles/streetview-dl/issues"
 
 [project.scripts]
 streetview-dl = "streetview_dl.cli:cli_dispatcher"
+
+[tool.setuptools.dynamic]
+version = {attr = "streetview_dl.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["."]

@@ -22,7 +22,7 @@ For example, the [6th Street Bridge](https://www.google.com/maps/place/6th+Stree
 pip install streetview-dl
 
 # From source
-git clone https://github.com/yourusername/streetview-dl
+git clone https://github.com/stiles/streetview-dl
 cd streetview-dl
 pip install -e .
 ```
@@ -68,7 +68,7 @@ streetview-dl query --lat 34.05 --lng -118.25 --json
 # Comprehensive discovery with deep traversal
 streetview-dl query --lat 37.8267028 --lng -122.4242763 --radius 100 --max-results 150 --depth 5
 ```
-Discovers 150 panoramas from 2013-2014 within 28-209m of center in ~23 seconds. Automatically creates `alcatraz_urls.txt` for batch downloading.
+Discovers 150 panoramas from 2013-2014 within 28-209m of center in ~23 seconds. Automatically creates `streetview_urls_37.8267028_-122.4242763.txt` for batch downloading.
 
 This unlocks grid-based sampling, automation workflows, and programmatic Street View discovery.
 
@@ -340,7 +340,6 @@ streetview-dl query --lat 34.05 --lng -118.25 --json
 - Create systematic grids for area coverage
 - Sample panoramas along routes or boundaries
 - Automate Street View data collection
-- Build datasets for computer vision or mapping projects
 - Find coverage in specific areas programmatically
 
 **Streamlined workflow:**
@@ -483,7 +482,7 @@ Uses Google's official [Map Tiles API](https://developers.google.com/maps/docume
 - **Quality impacts number of requests**: `high` = 512 tiles, `medium` = 128 tiles, `low` = 32 tiles
   - Defaults to `medium`
 - Virtually free and cheaper than [commercial alternatives](https://svd360.com/)
-- Respects Google's terms of service
+- Google restricts storing, bulk downloading and analyzing Street View imagery. Read the [Map Tiles API policies](https://developers.google.com/maps/documentation/tile/policies) and check that your use is allowed
 
 ## Requirements
 
@@ -492,7 +491,7 @@ Uses Google's official [Map Tiles API](https://developers.google.com/maps/docume
 
 ## License
 
-[MIT License](LICENSE.md)
+[MIT License](LICENSE)
 
 ## Contributing
 

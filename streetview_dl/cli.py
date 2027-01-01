@@ -1,6 +1,7 @@
 """Command line interface for streetview-dl."""
 
 import json
+import re
 import time
 import sys
 import os
@@ -9,12 +10,13 @@ from pathlib import Path
 from typing import Optional
 
 import click
+import requests
 from PIL import Image
 from rich.console import Console
 
 from . import __version__
 from .auth import get_api_key, configure_api_key, validate_api_key
-from .core import StreetViewDownloader
+from .core import StreetViewDownloader, is_not_found
 from .metadata import extract_from_maps_url, validate_maps_url
 from .processing import ImageProcessor
 from .utils import write_xmp_metadata, crop_fov, crop_bottom_fraction, crop_horizontal_section
@@ -32,6 +34,11 @@ Image.MAX_IMAGE_PIXELS = None
 
 
 console = Console()
+
+
+def redact(text: object) -> str:
+    """Hide credentials that requests includes in error messages as part of the URL."""
+    return re.sub(r"([?&](?:key|session)=)[^&\s'\")]+", r"\1[REDACTED]", str(text))
 
 
 def resolve_accent(color: str) -> str:
@@ -311,11 +318,11 @@ def main(
         console.print("\n[yellow]Cancelled by user[/yellow]")
         sys.exit(1)
     except Exception as e:
-        console.print(f"[red]Error: {e}[/red]")
+        console.print("Error:", redact(e), style="red", markup=False)
         if verbose:
             import traceback
 
-            console.print(traceback.format_exc())
+            console.print(redact(traceback.format_exc()), markup=False)
         sys.exit(1)
 
 
@@ -443,6 +450,7 @@ def process_single_url(
         
         # Download all historical images
         console.print(f"\n[{accent}]Downloading {len(historical_panoramas)} historical panorama(s)...[/{accent}]")
+        failed = 0
         for i, pano in enumerate(historical_panoramas, 1):
             try:
                 console.print(f"\n[bold]({i}/{len(historical_panoramas)})[/bold] Downloading {pano['date']} panorama...")
@@ -472,7 +480,11 @@ def process_single_url(
                 ) and pano_metadata.url_yaw is not None:
                     effective_fov = fov if fov else 360
                     image = crop_horizontal_section(
-                        image, pano_metadata.url_yaw, effective_fov, clip
+                        image,
+                        pano_metadata.url_yaw,
+                        effective_fov,
+                        clip,
+                        pano_heading=pano_metadata.heading,
                     )
                 
                 # Apply filters and adjustments
@@ -485,7 +497,7 @@ def process_single_url(
                 
                 # Resize if needed
                 if max_width and image.width > max_width:
-                    image = processor.resize_if_larger(image, max_width)
+                    image, _ = processor.resize_if_larger(image, max_width)
                 
                 # Save image
                 save_kwargs = {}
@@ -511,12 +523,32 @@ def process_single_url(
                 console.print(f"[green]✓[/green] Saved: {historical_output}")
                 
             except Exception as e:
-                console.print(f"[red]✗[/red] Failed to download {pano['date']}: {e}")
-                continue
+                failed += 1
+                console.print(
+                    f"✗ Failed to download {pano['date']}: {redact(e)}",
+                    style="red",
+                    markup=False,
+                )
         
         elapsed = time.perf_counter() - start_time
         console.print(f"\n[{accent}]Historical download completed in {elapsed:.1f}s[/{accent}]")
+        if failed:
+            raise click.ClickException(
+                f"{failed} of {len(historical_panoramas)} historical downloads failed"
+            )
         return
+
+    # Cropping needs the camera heading; check before paying for any tiles
+    wants_crop = (fov and fov < 360) or clip in ("left", "right")
+    if (
+        wants_crop
+        and not metadata_only
+        and yaw is not None
+        and street_view_metadata.heading is None
+    ):
+        raise click.ClickException(
+            "This panorama has no heading, so --fov and --clip cannot be applied"
+        )
 
     # Generate output filename if not provided
     if not output:
@@ -558,7 +590,11 @@ def process_single_url(
             # Use unified cropping function that handles both FOV and clipping
             effective_fov = fov if fov else 360
             image = crop_horizontal_section(
-                image, street_view_metadata.url_yaw, effective_fov, clip
+                image,
+                street_view_metadata.url_yaw,
+                effective_fov,
+                clip,
+                pano_heading=street_view_metadata.heading,
             )
             
             if verbose:
@@ -764,18 +800,21 @@ def process_batch(
             success_count += 1
 
         except Exception as e:
-            console.print(f"[red]✗ Error: {e}[/red]")
+            console.print("✗ Error:", redact(e), style="red", markup=False)
             error_count += 1
             if verbose:
                 import traceback
 
-                console.print(f"[dim]{traceback.format_exc()}[/dim]")
+                console.print(
+                    redact(traceback.format_exc()), style="dim", markup=False
+                )
 
     # Summary
     console.print(f"\n[bold]Batch complete:[/bold]")
     console.print(f"[green]✓ Successful: {success_count}[/green]")
     if error_count:
         console.print(f"[red]✗ Failed: {error_count}[/red]")
+        sys.exit(1)
 
 
 @click.command()
@@ -937,10 +976,11 @@ def query_command(
                     if verbose and not output_json:
                         console.print(f"  Found seed pano: {metadata.pano_id} at {search_radius}m radius")
                 
-            except Exception as e:
+            except requests.HTTPError as e:
+                if not is_not_found(e):
+                    raise
                 if verbose and not output_json:
-                    console.print(f"[yellow]Warning: Search at radius {search_radius}m failed: {e}[/yellow]")
-                continue
+                    console.print(f"[dim]No panorama within {search_radius}m[/dim]")
         
         # Strategy 2: Grid-based searches to find disconnected clusters
         # This helps discover separate pano networks that aren't linked
@@ -1000,8 +1040,9 @@ def query_command(
                             dist_str = f"{distance:.1f}m" if distance else "?"
                             console.print(f"  Found grid pano: {metadata.pano_id} ({dist_str})")
                     
-                except Exception:
-                    continue
+                except requests.HTTPError as e:
+                    if not is_not_found(e):
+                        raise
         
         # Breadth-first search through linked panoramas
         if not output_json and verbose:
@@ -1053,17 +1094,19 @@ def query_command(
                                 if verbose and not output_json:
                                     console.print(f"  Found linked pano: {linked_pano_id} (depth {depth + 1})")
                                     
-                            except Exception:
-                                continue
+                            except requests.HTTPError as e:
+                                if not is_not_found(e):
+                                    raise
                                 
-            except Exception:
-                continue
+            except requests.HTTPError as e:
+                if not is_not_found(e):
+                    raise
         
         if verbose and not output_json:
             console.print(f"[dim]Checked {len(checked_panos)} total panoramas[/dim]")
         
     except Exception as e:
-        raise click.ClickException(f"Query failed: {e}")
+        raise click.ClickException(f"Query failed: {redact(e)}")
     
     if not panoramas_by_id:
         if output_json:

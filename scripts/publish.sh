@@ -7,18 +7,13 @@ echo "============================================="
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
-# Prefer pyproject.toml version; fallback to package __version__
+# streetview_dl/__init__.py is the single source of the version
 if command -v python >/dev/null 2>&1; then
   VERSION="$(python - <<'PY'
-import re, sys
+import re
 from pathlib import Path
-pp = Path('pyproject.toml').read_text()
-m = re.search(r"^version\s*=\s*\"([^\"]+)\"", pp, re.M)
-if m:
-    print(m.group(1))
-else:
-    from streetview_dl import __version__
-    print(__version__)
+m = re.search(r'^__version__\s*=\s*"([^"]+)"', Path("streetview_dl/__init__.py").read_text(), re.M)
+print(m.group(1) if m else "")
 PY
 )"
 else
