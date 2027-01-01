@@ -48,6 +48,20 @@ streetview-dl --quality medium "https://maps.url..."
 streetview-dl --filter bw "https://maps.url..."
 ```
 
+### Download by coordinates
+
+Download the panorama nearest to a point, without a URL:
+
+```bash
+# Nearest panorama within 50 meters
+streetview-dl --lat 34.05 --lng -118.25
+
+# Search farther, and crop around the direction the camera was facing
+streetview-dl --lat 34.05 --lng -118.25 --radius 200 --fov 120
+```
+
+Coordinates carry no viewing direction, so `--fov` and `--clip` center on the camera's heading, which is usually the direction of travel. To see what is nearby before downloading, use `query`.
+
 ### Query by coordinates
 
 Discover Street View panoramas at any location without needing a URL:
@@ -189,6 +203,8 @@ streetview-dl --configure
 --historical-max-depth 7     # Search depth for historical discovery (1-10, default: 7)
 --historical-max-panoramas 200  # Max panoramas to check (50-500, default: 200)
 --batch urls.txt             # Process multiple URLs
+--lat 34.05 --lng -118.25    # Download the nearest panorama instead of a URL
+--radius 50                  # Search radius in meters for --lat/--lng
 --output-dir ./panoramas/    # Output directory for batch
 ```
 

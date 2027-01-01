@@ -165,6 +165,23 @@ def determine_concurrency(quality: str, requested: int) -> int:
 )
 @click.option("--batch", help="File containing URLs (one per line)")
 @click.option(
+    "--lat",
+    type=click.FloatRange(-90, 90),
+    help="Latitude: download the nearest panorama instead of a URL (use with --lng)",
+)
+@click.option(
+    "--lng",
+    type=click.FloatRange(-180, 180),
+    help="Longitude: download the nearest panorama instead of a URL (use with --lat)",
+)
+@click.option(
+    "--radius",
+    type=click.IntRange(min=1),
+    default=50,
+    show_default=True,
+    help="Search radius in meters for --lat/--lng",
+)
+@click.option(
     "--no-xmp", is_flag=True, help="Skip embedding 360° XMP metadata"
 )
 @click.option(
@@ -224,6 +241,9 @@ def main(
     historical_max_depth: int,
     historical_max_panoramas: int,
     batch: Optional[str],
+    lat: Optional[float],
+    lng: Optional[float],
+    radius: int,
     no_xmp: bool,
     timeout: int,
     retries: int,
@@ -247,6 +267,11 @@ def main(
     # Handle --no-crop flag
     if no_crop:
         crop_bottom = 1.0
+
+    if (lat is None) != (lng is None):
+        raise click.UsageError("--lat and --lng must be used together")
+    if lat is not None and (url or batch):
+        raise click.UsageError("Use a URL, --batch or --lat/--lng, not more than one")
 
     # Handle batch processing
     if batch:
@@ -278,8 +303,11 @@ def main(
         return
 
     # Single URL processing
-    if not url:
-        click.echo("Error: URL required (or use --batch for multiple URLs)")
+    if not url and lat is None:
+        click.echo(
+            "Error: URL required (or use --lat/--lng for the nearest panorama, "
+            "or --batch for multiple URLs)"
+        )
         click.echo("Try 'streetview-dl --help' for more information.")
         sys.exit(1)
 
@@ -313,6 +341,9 @@ def main(
             verbose=verbose,
             accent_color=accent_color,
             concurrency=concurrency,
+            lat=lat,
+            lng=lng,
+            radius=radius,
         )
     except KeyboardInterrupt:
         console.print("\n[yellow]Cancelled by user[/yellow]")
@@ -327,7 +358,7 @@ def main(
 
 
 def process_single_url(
-    url: str,
+    url: Optional[str],
     api_key: Optional[str],
     output: Optional[str],
     quality: str,
@@ -355,8 +386,11 @@ def process_single_url(
     verbose: bool,
     accent_color: str,
     concurrency: int,
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
+    radius: int = 50,
 ) -> None:
-    """Process a single URL."""
+    """Download one panorama, named by URL or found nearest to lat/lng."""
     accent = resolve_accent(accent_color)
     start_time = time.perf_counter()
 
@@ -365,7 +399,7 @@ def process_single_url(
         crop_bottom = 1.0
 
     # Validate URL
-    if not validate_maps_url(url):
+    if url is not None and not validate_maps_url(url):
         raise click.ClickException("Invalid Google Maps or Google Earth Street View URL")
 
     # Get API key
@@ -382,10 +416,12 @@ def process_single_url(
     )
 
     # Extract panorama info
-    pano_id, yaw, pitch, url_fov, mode_token, url_date = extract_from_maps_url(url)
-    if not pano_id:
-        raise click.ClickException("Could not extract panorama ID from URL")
-    
+    pano_id = yaw = pitch = url_fov = mode_token = url_date = None
+    if url is not None:
+        pano_id, yaw, pitch, url_fov, mode_token, url_date = extract_from_maps_url(url)
+        if not pano_id:
+            raise click.ClickException("Could not extract panorama ID from URL")
+
     # Validate option combinations
     if clip in ("left", "right") and fov and fov < 180:
         console.print(
@@ -393,7 +429,7 @@ def process_single_url(
             f"Consider using --fov 180 or larger, or omit --fov to let --clip determine the field of view.[/yellow]"
         )
 
-    if verbose:
+    if verbose and pano_id:
         console.print(f"[dim]Panorama ID: {pano_id}[/dim]")
         if yaw is not None:
             console.print(f"[dim]Yaw: {yaw:.2f}°[/dim]")
@@ -402,12 +438,32 @@ def process_single_url(
 
     # Get metadata
     with console.status(f"[bold {accent}]Fetching metadata..."):
-        street_view_metadata = downloader.get_metadata(pano_id=pano_id)
+        if pano_id:
+            street_view_metadata = downloader.get_metadata(pano_id=pano_id)
+        else:
+            try:
+                street_view_metadata = downloader.get_metadata(
+                    lat=lat, lng=lng, radius=radius
+                )
+            except requests.HTTPError as e:
+                if is_not_found(e):
+                    raise click.ClickException(
+                        f"No panorama within {radius}m of ({lat}, {lng})"
+                    ) from None
+                raise
+            pano_id = street_view_metadata.pano_id
         street_view_metadata.url_yaw = yaw
         street_view_metadata.url_pitch = pitch
         street_view_metadata.url_fov = url_fov  # Use URL-extracted FOV, not CLI FOV
         street_view_metadata.url_mode_token = mode_token
         street_view_metadata.url_date = url_date
+
+    # A URL says which way to look. Coordinates don't, so face the way the camera did.
+    view_yaw = yaw if url is not None else street_view_metadata.heading
+
+    if url is None:
+        date_text = f" ({street_view_metadata.date})" if street_view_metadata.date else ""
+        console.print(f"Nearest panorama: {pano_id}{date_text}", markup=False)
 
     if verbose:
         console.print(
@@ -543,7 +599,7 @@ def process_single_url(
     if (
         wants_crop
         and not metadata_only
-        and yaw is not None
+        and (yaw is not None or url is None)
         and street_view_metadata.heading is None
     ):
         raise click.ClickException(
@@ -586,12 +642,12 @@ def process_single_url(
         # Apply horizontal cropping (FOV and/or directional clipping) if specified
         if (
             (fov and fov < 360) or clip in ("left", "right")
-        ) and street_view_metadata.url_yaw is not None:
+        ) and view_yaw is not None:
             # Use unified cropping function that handles both FOV and clipping
             effective_fov = fov if fov else 360
             image = crop_horizontal_section(
                 image,
-                street_view_metadata.url_yaw,
+                view_yaw,
                 effective_fov,
                 clip,
                 pano_heading=street_view_metadata.heading,
@@ -602,15 +658,15 @@ def process_single_url(
                     direction_text = "forward" if clip == "right" else "rear"
                     if fov and fov < 360:
                         console.print(
-                            f"[dim]Cropped to {fov}° {direction_text} half around yaw {street_view_metadata.url_yaw:.1f}°[/dim]"
+                            f"[dim]Cropped to {fov}° {direction_text} half around yaw {view_yaw:.1f}°[/dim]"
                         )
                     else:
                         console.print(
-                            f"[dim]Clipped to {direction_text} 180° half around yaw {street_view_metadata.url_yaw:.1f}°[/dim]"
+                            f"[dim]Clipped to {direction_text} 180° half around yaw {view_yaw:.1f}°[/dim]"
                         )
                 else:
                     console.print(
-                        f"[dim]Cropped to {fov}° around yaw {street_view_metadata.url_yaw:.1f}°[/dim]"
+                        f"[dim]Cropped to {fov}° around yaw {view_yaw:.1f}°[/dim]"
                     )
 
         if max_width and image.width > max_width:
