@@ -1,4 +1,5 @@
 import json
+import time
 from unittest.mock import Mock, patch
 
 import pytest
@@ -207,3 +208,25 @@ def test_cli_http_error_does_not_expose_key_even_in_traceback(verbose):
     assert "Permission denied on the service" in " ".join(result.output.split())
     assert "Map Tiles API" in result.output
     assert key not in result.output
+
+
+def test_failed_tile_cancels_the_tiles_still_queued():
+    downloader = StreetViewDownloader(api_key="test-key")
+    downloader._session_cache = "test-session"
+    metadata = StreetViewMetadata(
+        pano_id="X", image_width=16384, image_height=8192, tile_width=512, tile_height=512
+    )
+    requested = []
+
+    def fetch_tile(session, pano_id, z, x, y):
+        requested.append((x, y))
+        if (x, y) == (0, 0):
+            raise requests.HTTPError("Tile failed")
+        time.sleep(0.005)
+        return Image.new("RGB", (512, 512))
+
+    with patch.object(downloader, "fetch_tile", side_effect=fetch_tile):
+        with pytest.raises(requests.HTTPError, match="Tile failed"):
+            downloader.download_panorama(metadata, "high", concurrency=4)
+
+    assert len(requested) < 100  # of 512
